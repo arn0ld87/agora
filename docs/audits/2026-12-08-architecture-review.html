@@ -1,0 +1,498 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Agora · Architecture Review · 2026-12-08</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script type="module">
+  import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+  mermaid.initialize({ startOnLoad: true, theme: 'neutral' });
+</script>
+<style>
+  :root { --ink:#1c1a17; --paper:#f4f4f2; --rule:#d8d6d1; --accent:#d08a52; }
+  body { background: var(--paper); color: var(--ink); font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .serif { font-family: "Iowan Old Style", "Palatino", Georgia, serif; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .rule { border-color: var(--rule); }
+  .accent { color: #9a5a26; }
+  /* Padding gehört in die Regel, nicht nur in Tailwind-Utilities: der
+     Tailwind-CDN-Link ist zur Laufzeit nicht garantiert, und ohne ihn saß
+     der Text direkt am Rahmen. */
+  .card { background:#ffffff; border:1px solid var(--rule); border-radius: 10px; padding: 16px; }
+  .card--spacious { padding: 20px; }
+  .badge { display:inline-block; font-size:11px; letter-spacing:.06em; text-transform:uppercase; padding:2px 8px; border-radius:999px; border:1px solid; }
+  .badge-strong { color:#5b3a12; border-color:#c9954f; background:#f7e8d3; }
+  .badge-explore { color:#31485b; border-color:#8fb0c7; background:#e6eff5; }
+  .badge-spec { color:#55524c; border-color:#b9b2a6; background:#efece6; }
+  .mini { font-size:12px; line-height:1.45; }
+  .cap { font-size:11px; letter-spacing:.05em; text-transform:uppercase; color:#7a7267; }
+  .wire { color:#7a7267; }
+  .mermaid { background: transparent; }
+  details summary { cursor:pointer; }
+  .kbd { font-size:11px; border:1px solid var(--rule); border-bottom-width:2px; border-radius:4px; padding:0 5px; background:#fff; }
+</style>
+</head>
+<body class="min-h-screen">
+<main class="mx-auto max-w-6xl px-6 py-10">
+
+  <header class="mb-10">
+    <p class="cap mb-2">Agora · Architecture Review</p>
+    <h1 class="serif text-4xl leading-tight">Ein Beweisbegriff, viele Einstiegspunkte</h1>
+    <p class="mt-3 max-w-3xl text-[15px] leading-relaxed text-stone-700">
+      Untersuchungsraum: der Bericht-Pfad (<span class="mono">backend/app/services/report_agent/</span>),
+      der über die letzten 40 Commits mit Abstand heißeste Bereich des Repos (77 von ~129 Services-Änderungen).
+      Dazu der angrenzende Sim-Pfad, dessen Regel „zwei Aktionsstimmen" in denselben Vertrag zurückläuft.
+      Basis: <span class="mono">fix/runs-list-without-events @ 624b00cb</span>, Vokabular aus
+      <span class="mono">docs/glossary.md</span> + <span class="mono">CONTEXT.md</span> (Lauf, Job, Bericht, Beleg, Stimme,
+      Dokumentanker, Quellenart, Personasatz, Graph).
+    </p>
+  </header>
+
+  <section class="mb-10 grid grid-cols-1 gap-4 md:grid-cols-3">
+    <div class="card">
+      <p class="cap mb-1">Gelesen</p>
+      <p class="mini text-stone-700">~3.087 getrackte Dateien: 533 in <span class="mono">backend/app</span>, 819 Tests, 828 Frontend-Dateien, alle Compose-/CI-/Doku-Dateien.</p>
+    </div>
+    <div class="card">
+      <p class="cap mb-1">Fokus</p>
+      <p class="mini text-stone-700">Bericht-Pfad + Angrenzungen (Sim-Budget, Graph-Herkunft), weil dort die meisten Änderungen landen und die Regeln am meisten Spannung tragen.</p>
+    </div>
+    <div class="card">
+      <p class="cap mb-1">Grenze</p>
+      <p class="mini text-stone-700">Auftrags-Grenzen (<span class="mono">docs/decisions/</span>) werden nicht neu verhandelt, ADR-0002-Anker nicht angefasst. Ein Vorschlag, der einen ADR bräuchte, steht ausdrücklich dabei.</p>
+    </div>
+  </section>
+
+  <!-- ============================================================= -->
+  <!-- Candidate 1 -->
+  <!-- ============================================================= -->
+  <article class="card mb-8 overflow-hidden">
+    <div class="flex flex-wrap items-center justify-between gap-2 border-b rule px-5 py-3">
+      <div>
+        <p class="cap">Kandidat 1 · Bericht-Pfad</p>
+        <h2 class="serif text-2xl">Ein Modul für den Beleg-Begriff</h2>
+      </div>
+      <span class="badge badge-strong">Strong</span>
+    </div>
+    <div class="grid grid-cols-1 gap-6 p-5 md:grid-cols-2">
+      <div>
+        <p class="cap mb-1">Files</p>
+        <p class="mini mono text-stone-700 leading-relaxed">
+          backend/app/services/report_agent/claim_qualification.py (1227)<br/>
+          · evidence_claims.py (298) · attribution_guard.py (401)<br/>
+          · evidence.py (260) · agent_evidence.py (337)<br/>
+          · manager_claims.py (304) · evidence_density.py (74)<br/>
+          · simulation_contribution.py (154) · claim_provenance.py (87)<br/>
+          · threshold_provenance.py (526)<br/>
+          backend/app/services/confidence_calculator.py (539)<br/>
+          backend/app/contracts/report_evidence_types.py
+        </p>
+
+        <p class="cap mt-4 mb-1">Problem</p>
+        <p class="mini text-stone-700 leading-relaxed">
+          Die Frage „darf dieser Beleg für eine Confidence-Stufe zählen?" hat kein Zuhause, sondern mehrere Nennungen.
+          <span class="mono">counts_for_confidence</span> steht im Contract; die Handarbeits-Disqualifikation (<span class="mono">graph_origin</span>, ADR-0022) wiederholt sich
+          in <span class="mono">claim_qualification</span>, <span class="mono">attribution_guard</span>, <span class="mono">confidence_calculator</span>, <span class="mono">evidence_claims</span>, <span class="mono">threshold_provenance</span>, <span class="mono">simulation_contribution</span> und im Validator selbst.
+          Die <span class="mono">provenance_class</span>-Ausschlussliste existiert dreifach (attr: <span class="mono">_DISQUALIFYING_PROVENANCE_CLASSES</span>, qualification: <span class="mono">DISQUALIFYING_PROVENANCE_CLASSES</span> + <span class="mono">_has_disqualifying_provenance</span>), und die Auffangtypen der Rollenfamilie stehen in Contract <em>und</em> Deep Module separat.
+          Ein Test, der eine Regel prüft, muss wissen, in welcher Kopie sie gerade gilt.
+        </p>
+
+        <p class="cap mt-4 mb-1">Solution</p>
+        <p class="mini text-stone-700 leading-relaxed">
+          Ein <strong>Beleg-Qualifikations-Modul</strong> (Arbeitsname, liegt bereits als
+          <span class="mono">claim_qualification.py</span>): die eine Stelle, die entscheidet, ob ein Beleg zählt, welche
+          Quellenart er trägt, welche Stimme/selber Dokumentanker dahinter steht und welche Provenance ihn disqualifiziert.
+          Jeder Consumer fragt diese Interface, statt Regelsätze zu importieren; <span class="mono">attribution_guard</span> und
+          <span class="mono">confidence_calculator</span> verlieren ihre eigenen Kopien.
+          Kein Vertrag ändert sich (die ADR-0002-Validatoren fragen weiter dieselbe Funktion), nur ihre Herkunft.
+        </p>
+
+        <p class="cap mt-4 mb-1">Benefits</p>
+        <ul class="mini list-disc pl-5 text-stone-700 leading-relaxed">
+          <li><strong>Locality:</strong> eine Regel, ein Ort, eine Testdatei (<span class="mono">tests/unit/test_claim_qualification.py</span>, heute 5 Tests über 277 Zeilen).</li>
+          <li><strong>Leverage:</strong> 9 Producer fragen dieselbe Interface; eine Verschärfung (wie ADR-0022 oder #1778) erreicht sie alle, statt in Fünf-Zeilen-Patches je Datei zu landen.</li>
+          <li><strong>Testbarkeit:</strong> die Interface ist heute das opake <span class="mono">evidence_index</span>-Mapping plus verstreute Dict-Felder. Ein typisiertes <span class="mono">QualifiedEvidenceBinding</span> als einzige Testfläche ersetzt Dutzende Dict-Fixtures.</li>
+          <li><strong>Deletion test:</strong> <em>concentrates</em> – löscht man die Kopien, wird die eine Regel schärfer statt nur woanders zu stehen.</li>
+        </ul>
+      </div>
+
+      <div>
+        <p class="cap mb-2">Before / After</p>
+        <div class="rounded-lg border rule bg-white p-3">
+          <p class="mono mini mb-2">before · Regel-Kopien</p>
+<pre class="mermaid">
+flowchart TB
+  subgraph RULE["Regel: darf zählen?"]
+    C["counts_for_confidence<br/>contracts"]
+    G1["graph_origin-Checks<br/>claim_qualification"]
+    G2["graph_origin-Checks<br/>attribution_guard"]
+    G3["graph_origin-Checks<br/>confidence_calculator"]
+    G4["... evidence_claims, threshold_provenance,<br/>simulation_contribution"]
+    P1["provenance_class-Ausschluss<br/>attribution_guard"]
+    P2["provenance_class-Ausschluss<br/>claim_qualification"]
+    T1["Auffangtypen<br/>report_claim_contract"]
+    T2["Auffangtypen<br/>claim_qualification"]
+  end
+  G1 --- C
+  G2 --- C
+  G3 --- C
+  G4 --- C
+  P1 --- G2
+  P2 --- G1
+  T1 --- G1
+  T2 --- G1
+</pre>
+        </div>
+        <div class="rounded-lg border rule bg-white p-3 mt-3">
+          <p class="mono mini mb-2">after · eine Interface</p>
+<pre class="mermaid">
+flowchart TB
+  subgraph DEEP["Beleg-Qualifikations-Modul"]
+    Q["qualify_claim_evidence(claim, index)<br/>→ QualifiedClaimEvidence"]
+    B["QualifiedEvidenceBinding<br/>zählt? · Quellenart · Stimme ·<br/>Dokumentanker · Disqualifikation"]
+  end
+  A1["attribution_guard"] --> Q
+  A2["confidence_calculator"] --> Q
+  A3["evidence_claims"] --> Q
+  A4["manager_claims"] --> Q
+  A5["threshold_provenance"] --> Q
+  A6["Validator (Vertrag)"] --> B
+  Q --- B
+</pre>
+        </div>
+        <p class="mini mt-3 text-stone-600">
+          Kein ADR-Konflikt. Der Vertrag fragt dieselbe Funktion wie heute – er importiert sie nur aus einer
+          Quelle statt aus deren Kopien.
+        </p>
+      </div>
+    </div>
+  </article>
+
+  <!-- ============================================================= -->
+  <!-- Candidate 2 -->
+  <!-- ============================================================= -->
+  <article class="card mb-8 overflow-hidden">
+    <div class="flex flex-wrap items-center justify-between gap-2 border-b rule px-5 py-3">
+      <div>
+        <p class="cap">Kandidat 2 · Bericht-Pfad + Export</p>
+        <h2 class="serif text-2xl">Der Bericht als ein assembliertes Ergebnis statt als Kette von Mutatoren</h2>
+      </div>
+      <span class="badge badge-explore">Worth exploring</span>
+    </div>
+    <div class="grid grid-cols-1 gap-6 p-5 md:grid-cols-2">
+      <div>
+        <p class="cap mb-1">Files</p>
+        <p class="mini mono text-stone-700 leading-relaxed">
+          report_agent/workflow.py (628) · workflow_react.py (833)<br/>
+          · workflow_outline.py (387) · workflow_finalization.py (741)<br/>
+          · section_pipeline_steps.py (747) · section_pipeline_runner.py (307)<br/>
+          · agent_section_saving.py (356) · manager_claims.py (304)<br/>
+          · manager_v3_builder.py · manager_markdown.py<br/>
+          · evidence_migrations.py · report_export.py
+        </p>
+        <p class="cap mt-4 mb-1">Problem</p>
+        <p class="mini text-stone-700 leading-relaxed">
+          Ein Abschnitt läuft durch viele Stationen, die jeweils ein Dict anreichern: ReAct-Entwurf →
+          Zitat-Reparatur → Prosa-Verifikation → Metadaten-Grounding → Claim-Extraktion → Evidence-Bindung →
+          Downgrades → Contract-Validierung → atomare Persistenz. Jede Station liest und schreibt dieselben Dicts am Agenten
+          (u. a. die <span class="mono">_pending_*</span>-Attribute, die <span class="mono">section_pipeline_runner</span> im <span class="mono">finally</span> aufräumt).
+          Der <span class="mono">SectionExecutionState</span>-Umbau (#1475) hat das verbessert, aber die Zwischenstationen tauschen
+          weiterhin lose Dicts statt eines typisierten Ergebnisses. Wer wissen will, warum ein Claim am Ende kein Label sieht,
+          muss den ganzen Pfad zwischen mehreren 300–800-Zeilen-Modulen nachlesen.
+        </p>
+        <p class="cap mt-4 mb-1">Solution</p>
+        <p class="mini text-stone-700 leading-relaxed">
+          <span class="mono">SectionExecutionState</span> konsequent durchziehen: jede Station bekommt und gibt einen
+          unveränderlichen typisierten Zustand zurück (Entwurf, Zitate geprüft, Prosa-Urteile, Metadaten gefiltert,
+          qualifizierte Claims, Degradierungen), kein Station greift in Agenten-Attribute. Der Agent wird zum Assembler,
+          der am Ende <span class="mono">Report</span> + <span class="mono">EvidenceMap</span> + Protokoll baut.
+          Die Persistenz (Evidence vor Markdown) bleibt, wird aber expliziter Output des Zustands.
+        </p>
+        <p class="cap mt-4 mb-1">Benefits</p>
+        <ul class="mini list-disc pl-5 text-stone-700 leading-relaxed">
+          <li><strong>Locality:</strong> ein Abschnitt ist lokal testbar – jede Station mit einem Eingabe-Zustand und einem erwarteten Ausgabe-Zustand, ohne Flask- oder Agenten-Kontext.</li>
+          <li><strong>Leverage:</strong> Resume/Commit-Marker, Degradation und Export lesen denselben Zustand statt sieben Zwischen-Dicts zu rekonstruieren.</li>
+          <li><strong>Testbarkeit:</strong> die heutigen <span class="mono">_pending_*</span>-Monkeypatch-Seams entfallen; die 22 Tests in <span class="mono">tests/services/report_agent/</span> testen Zustände statt Implementierungsdetails.</li>
+          <li><strong>Deletion test:</strong> <em>concentrates</em> – die Zwischenstationen verschwinden nicht, aber ihre Dict-Protokolle konzentrieren sich in einem Zustandstyp.</li>
+        </ul>
+        <p class="mini mt-3 text-stone-600">Kein ADR-Konflikt; #1475 ist die Richtung, dieser Kandidat ihr Ende.</p>
+      </div>
+      <div>
+        <p class="cap mb-2">Before / After</p>
+        <div class="rounded-lg border rule bg-white p-3">
+          <p class="mono mini mb-2">before · losen Dicts entlang des Pfads</p>
+<pre class="mermaid">
+sequenceDiagram
+  participant W as workflow
+  participant R as workflow_react
+  participant S as section_pipeline_steps
+  participant A as agent (_pending_*)
+  participant M as manager_claims
+  W->>R: section
+  R->>A: setzt _pending_section_claims
+  R->>S: content, evidence, ...
+  S->>A: liest/schreibt _pending_*
+  S->>M: claims (dicts)
+  M-->>W: ReportV3-Teile
+</pre>
+        </div>
+        <div class="rounded-lg border rule bg-white p-3 mt-3">
+          <p class="mono mini mb-2">after · ein typisierter Zustand</p>
+<pre class="mermaid">
+flowchart LR
+  S0["SectionExecutionState<br/>(Eingabe)"] --> P1["Entwurf"]
+  P1 --> P2["Zitate geprüft"]
+  P2 --> P3["Prosa-Urteile"]
+  P3 --> P4["Metadaten gefiltert"]
+  P4 --> P5["qualifizierte Claims"]
+  P5 --> P6["Degradierungen + Persistenz"]
+  P6 --> OUT["Report · EvidenceMap · Protokoll"]
+</pre>
+        </div>
+      </div>
+    </div>
+  </article>
+
+  <!-- ============================================================= -->
+  <!-- Candidate 3 -->
+  <!-- ============================================================= -->
+  <article class="card mb-8 overflow-hidden">
+    <div class="flex flex-wrap items-center justify-between gap-2 border-b rule px-5 py-3">
+      <div>
+        <p class="cap">Kandidat 3 · Simulation</p>
+        <h2 class="serif text-2xl">Budget, Drosselung und Abbruch als ein Subprozess-Dispatcher</h2>
+      </div>
+      <span class="badge badge-explore">Worth exploring</span>
+    </div>
+    <div class="grid grid-cols-1 gap-6 p-5 md:grid-cols-2">
+      <div>
+        <p class="cap mb-1">Files</p>
+        <p class="mini mono text-stone-700 leading-relaxed">
+          backend/scripts/sim_runtime/budget_guard.py (680)<br/>
+          · throttle.py (286) · run_control.py (88)<br/>
+          · run_parallel_simulation.py (1853) · platform_runner.py (968)<br/>
+          backend/app/services/run_budget.py · app/services/sim/monitor.py
+        </p>
+        <p class="cap mt-4 mb-1">Problem</p>
+        <p class="mini text-stone-700 leading-relaxed">
+          Die Durchsetzung eines Budgets ist heute auf beide Seiten einer Prozessgrenze verteilt: im Subprozess der
+          <span class="mono">SubprocessBudgetGuard</span> (Usage-Recording, Runden-Grenzen, Drosselung, Fehler-Log-Dämpfung, Attribution auf fremde Runs),
+          im Backend der <span class="mono">RunBudgetEnforcer</span> (Reservierungen) plus Monitor, der Abbruchmarker auswertet.
+          <span class="mono">run_control.py</span> reiht Pause → Stop → Budget noch einmal dazwischen. Drei Stellen entscheiden über dasselbe Ereignis;
+          die Reihenfolge (Budget vor Drosselwartezeit, Event vor Reservierungs-Freigabe) ist an mehreren Stellen als Kommentar dokumentiert statt strukturell erzwungen.
+        </p>
+        <p class="cap mt-4 mb-1">Solution</p>
+        <p class="mini text-stone-700 leading-relaxed">
+          Ein <strong>Subprozess-Dispatcher</strong> hinter einer schmalen Interface:
+          <span class="mono">before_call()</span>, <span class="mono">after_call(usage)</span>, <span class="mono">after_failure(exc)</span>,
+          <span class="mono">round_boundary(round)</span>, <span class="mono">attribute_to(run)</span>. Der Guard, der Throttle-Limiter und die Rundenkontrolle sind Implementierungen dahinter
+          (Adapter), nicht Geschwister, die der Runner einzeln kennt. Das Backend bleibt Eigentümer der Reservierungs-Wahrheit; der Dispatcher ist der einzige Client.
+        </p>
+        <p class="cap mt-4 mb-1">Benefits</p>
+        <ul class="mini list-disc pl-5 text-stone-700 leading-relaxed">
+          <li><strong>Locality:</strong> die Reihenfolge-Regeln leben in einer Klasse statt in Kommentaren an vier Dateien.</li>
+          <li><strong>Leverage:</strong> ein zweiter Transport (HTTP statt CLI, RQ statt Thread) ändert den Dispatcher, nicht beide Runner.</li>
+          <li><strong>Testbarkeit:</strong> ein Fake-Dispatcher ersetzt heute <span class="mono">wrap_model</span> + Semaphore + Abort-Marker-Fixtures; <span class="mono">tests/scripts/test_budget_guard*.py</span> wird zu Zustands-Tests.</li>
+          <li><strong>Deletion test:</strong> <em>concentrates</em> – die drei Prüfungen bleiben, ihre Reihenfolge wird strukturell.</li>
+        </ul>
+        <p class="mini mt-3 text-stone-600">Kein ADR-Konflikt; ADR-0012 (Run-Budgets) bleibt unberührt, es ändert sich nur, wer die Regeln trägt.</p>
+      </div>
+      <div>
+        <p class="cap mb-2">Before / After</p>
+        <div class="rounded-lg border rule bg-white p-3">
+          <p class="mono mini mb-2">before · drei Entscheider, zwei Prozesse</p>
+<pre class="mermaid">
+flowchart LR
+  RUNNER["Runner / Proxy"] --> RC["run_control<br/>Pause → Stop → Budget"]
+  RC --> BG["SubprocessBudgetGuard"]
+  BG --> TH["InputTokenRateLimiter"]
+  BG --> LOG["llm_call_events.jsonl"]
+  BG -. "Reservierung" .-> ENF["RunBudgetEnforcer<br/>(Backend)"]
+  MON["Monitor"] --> ABORT["budget_abort.json"]
+  ABORT -. gelesen .-> RC
+</pre>
+        </div>
+        <div class="rounded-lg border rule bg-white p-3 mt-3">
+          <p class="mono mini mb-2">after · eine Interface</p>
+<pre class="mermaid">
+flowchart LR
+  RUNNER["Runner / Proxy"] --> D["Subprozess-Dispatcher<br/>before_call · after_call ·<br/>after_failure · round_boundary · attribute_to"]
+  D --> I1["Budget (Guard + Enforcer-Reservierung)"]
+  D --> I2["Throttle (Token-Fenster)"]
+  D --> I3["Rundenkontrolle (Pause/Stop)"]
+  D --> I4["Ledger (Events)"]
+</pre>
+        </div>
+      </div>
+    </div>
+  </article>
+
+  <!-- ============================================================= -->
+  <!-- Candidate 4 -->
+  <!-- ============================================================= -->
+  <article class="card mb-8 overflow-hidden">
+    <div class="flex flex-wrap items-center justify-between gap-2 border-b rule px-5 py-3">
+      <div>
+        <p class="cap">Kandidat 4 · Frontend</p>
+        <h2 class="serif text-2xl">Ein Bericht-Reiter als ein Zustandsautomat statt zwölf Flags</h2>
+      </div>
+      <span class="badge badge-explore">Worth exploring</span>
+    </div>
+    <div class="grid grid-cols-1 gap-6 p-5 md:grid-cols-2">
+      <div>
+        <p class="cap mb-1">Files</p>
+        <p class="mini mono text-stone-700 leading-relaxed">
+          frontend/src/composables/run/report/useRunReport.ts<br/>
+          · reportViewState.ts · useRunReportGeneration.ts<br/>
+          · useReportArtifacts.ts · reportSections.ts<br/>
+          · components/run/report/*.vue (8) · evidence/*.vue (6)
+        </p>
+        <p class="cap mt-4 mb-1">Problem</p>
+        <p class="mini text-stone-700 leading-relaxed">
+          Der Bericht-Reiter kennt heute diskriminierte Einzelzustände für Fassungen, Bericht und Belege
+          (<span class="mono">ReportState</span>, <span class="mono">EvidenceState</span>, <span class="mono">VersionsState</span>), die aber nebeneinander existieren
+          und sich gegenseitig bedingen: ein 404 des Berichts ist <span class="mono">idle</em></span>, solange die Run-Registry einen aktiven Job beweist (UAT-010); ein 404 der Belege ist <span class="mono">unsaved</span>, ein Vertragsbruch <span class="mono">failed/contract</span>, eine Omission <span class="mono">omitted</span>.
+          Die Übergänge zwischen diesen Zuständen (Start, 409, Resume, Polling) sind über <span class="mono">useRunReport</span>, <span class="mono">useRunReportGeneration</span> und die Komponenten verteilt. Die Klassifikation ist die einzige geteilte Quelle, die Übergänge nicht.
+        </p>
+        <p class="cap mt-4 mb-1">Solution</p>
+        <p class="mini text-stone-700 leading-relaxed">
+          Die Klassifikation (<span class="mono">reportViewState.ts</span>) bleibt, aber der Reiter bekommt einen expliziten <strong>Zustandsautomaten</strong>
+          (<span class="mono">idle → selecting → loading → ready | running → terminal</span> je Teil, mit benannten Übergängen für 409/Resume/Start),
+          den ein Composable hält und die Komponenten nur lesen. Komponenten rendern Zustände, sie entscheiden keine.
+        </p>
+        <p class="cap mt-4 mb-1">Benefits</p>
+        <ul class="mini list-disc pl-5 text-stone-700 leading-relaxed">
+          <li><strong>Locality:</strong> die UAT-010-Klasse von Fehler (404 als erwarteter Zwischenstand) lebt an einem Übergang, nicht an drei Aufrufstellen.</li>
+          <li><strong>Leverage:</strong> neue Status-Werte (Report-Status kennt heute pending/planning/generating/incomplete/completed/failed) brauchen einen Übergang, nicht einen weiteren Flag.</li>
+          <li><strong>Testbarkeit:</strong> <span class="mono">reportViewState.spec.ts</span> (6 Tests) prüft heute Prädikate; ein Automat lässt Übergangsfolgen prüfen – genau die Fälle, die als UAT-Befunde kamen.</li>
+        </ul>
+      </div>
+      <div>
+        <p class="cap mb-2">Before / After</p>
+        <div class="rounded-lg border rule bg-white p-3">
+          <p class="mono mini mb-2">before · Zustände als Nebeneinander</p>
+<pre class="mermaid">
+flowchart TB
+  V["versions: loading | ok | failed"]
+  R["report: idle | loading | ok | failed"]
+  E["evidence: idle | loading | ok | omitted | unsaved | failed"]
+  G["generation: Fortschritt, 409, resume"]
+  V -.- R
+  R -.- E
+  G -.- R
+  G -.- E
+  C["Komponenten entscheiden mit"]
+  C -.-> R
+  C -.-> E
+</pre>
+        </div>
+        <div class="rounded-lg border rule bg-white p-3 mt-3">
+          <p class="mono mini mb-2">after · benannte Übergänge</p>
+<pre class="mermaid">
+stateDiagram-v2
+  [*] --> Auswahl
+  Auswahl --> Laden: Fassung gewählt
+  Laden --> Bereit: Vertrag ok
+  Laden --> Laufend: 404 + Registry-Job aktiv
+  Laden --> Fehlgeschlagen: Vertrag/Transport
+  Laufend --> Bereit: Polling terminal
+  Bereit --> BelegeLaden
+  BelegeLaden --> Bereit: ok / omitted / unsaved
+  Fehlgeschlagen --> Laden: retry
+</pre>
+        </div>
+      </div>
+    </div>
+  </article>
+
+  <!-- ============================================================= -->
+  <!-- Candidate 5 -->
+  <!-- ============================================================= -->
+  <article class="card mb-8 overflow-hidden">
+    <div class="flex flex-wrap items-center justify-between gap-2 border-b rule px-5 py-3">
+      <div>
+        <p class="cap">Kandidat 5 · Kern</p>
+        <h2 class="serif text-2xl">Eine Settings-Grenze statt Config-Klasse und Pydantic-Doppel</h2>
+      </div>
+      <span class="badge badge-spec">Speculative</span>
+    </div>
+    <div class="grid grid-cols-1 gap-6 p-5 md:grid-cols-2">
+      <div>
+        <p class="cap mb-1">Files</p>
+        <p class="mini mono text-stone-700 leading-relaxed">
+          backend/app/config.py (222) · _config_groups.py (335)<br/>
+          · _config_validators.py (594) · settings.py (417) · settings_layer.py
+        </p>
+        <p class="cap mt-4 mb-1">Problem</p>
+        <p class="mini text-stone-700 leading-relaxed">
+          Zwei Wahrheiten für dieselbe Konfiguration: die Klassen-<span class="mono">Config</span> mit Mixins/Modul-Validatoren und
+          <span class="mono">AgoraSettings</span> (pydantic-settings), die laut eigener Doku „die 41 Laufzeit-Felder 1:1 spiegelt".
+          Daneben liest die <span class="mono">settings_layer</span> Werte aus Datei/Env. Die Validierung existiert in mehreren Formen
+          (<span class="mono">Config.validate()</span>, Pydantic-Validatoren, Modul-Funktionen, die nur wegen der Radon-Allowlist dort liegen).
+          Der Kommentar in <span class="mono">_config_groups._get_cfg_attr</span> erklärt offen, warum der dynamische Lookup existiert: damit Monkeypatches der Tests weiter greifen – ein Test-Seam, der in die Produktionsstruktur hineinragt.
+        </p>
+        <p class="cap mt-4 mb-1">Solution</p>
+        <p class="mini text-stone-700 leading-relaxed">
+          Eine Grenze: <span class="mono">AgoraSettings</span> (pydantic-settings) als einzige Wahrheit, <span class="mono">Config</span> als dünne, eingefrorene Fassade für bestehende Importe
+          (<span class="mono">Config.X</span> liest <span class="mono">get_settings().x</span>). Tests patchen über <span class="mono">get_settings</span>-Overrides statt über Modulattribute.
+          ADR-0003 beschreibt genau diese Migration als Ziel; der Kandidat fragt, ob sie zu Ende gegangen ist.
+        </p>
+        <p class="cap mt-4 mb-1">Benefits</p>
+        <ul class="mini list-disc pl-5 text-stone-700 leading-relaxed">
+          <li><strong>Locality:</strong> Validierung an einem Ort statt drei Formen.</li>
+          <li><strong>Leverage:</strong> neue Schalter (die Biträte davon: 8 <span class="mono">AGORA_*_BACKEND</span>-Schalter heute) kosten einen Feld-Eintrag.</li>
+          <li><strong>Testbarkeit:</strong> der Monkeypatch-Seam verschwindet aus der Produktion; Tests setzen Settings-Objekte.</li>
+        </ul>
+        <p class="mini mt-3 text-stone-600">
+          <strong>ADR-Bezug:</strong> ADR-0003 sieht die Migration vor, als abgeschlossen gilt sie nicht. Speculative, weil der Bestand groß und der Seam in Tests weit verbreitet ist.
+        </p>
+      </div>
+      <div>
+        <p class="cap mb-2">Before / After</p>
+        <div class="rounded-lg border rule bg-white p-3">
+          <p class="mono mini mb-2">before · drei Leser, zwei Modelle</p>
+<pre class="mermaid">
+flowchart LR
+  ENV[".env / os.environ"] --> CFG["Config<br/>(Mixins + validate)"]
+  ENV --> ST["AgoraSettings<br/>(pydantic-settings)"]
+  ENV --> SL["settings_layer<br/>(Datei + Env)"]
+  CFG --> APP["app / services"]
+  ST --> APP
+  SL --> APP
+  CFG -. "Monkeypatch in Tests" .-> APP
+</pre>
+        </div>
+        <div class="rounded-lg border rule bg-white p-3 mt-3">
+          <p class="mono mini mb-2">after · eine Grenze</p>
+<pre class="mermaid">
+flowchart LR
+  ENV[".env / os.environ"] --> ST["AgoraSettings<br/>(eine Validierung)"]
+  ST --> FAC["Config-Fassade<br/>(eingefroren, lesend)"]
+  FAC --> APP["app / services"]
+  ST --> APP
+</pre>
+        </div>
+      </div>
+    </div>
+  </article>
+
+  <!-- ============================================================= -->
+  <!-- Top recommendation -->
+  <!-- ============================================================= -->
+  <section class="card card--spacious">
+    <p class="cap mb-1">Top recommendation</p>
+    <h2 class="serif text-2xl">Kandidat 1 zuerst</h2>
+    <p class="mini mt-2 max-w-3xl text-stone-700 leading-relaxed">
+      Er liegt im heißesten Pfad des Repos, ist ohne Vertragsänderung umsetzbar (die ADR-0002-Validatoren bleiben textlich unverändert), und er ist schon halb angefangen:
+      <span class="mono">claim_qualification.py</span> wurde zweimal in Folge vertieft (<span class="mono">c6665050</span>, <span class="mono">1c0b1d72</span>).
+      Kandidat 2 ist fachlich größer, aber er ist eine Fortsetzung von #1475 und braucht einen eigenen Plan; 3–5 sind angrenzend und sollten erst nach der Qualifikations-Konsolidierung angefasst werden.
+    </p>
+  </section>
+
+  <footer class="mt-10 text-center mini text-stone-500">
+    Architecture Review · Agora · generiert 2026-12-08 · keine Datei im Repo verändert
+  </footer>
+</main>
+</body>
+</html>
