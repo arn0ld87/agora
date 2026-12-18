@@ -1,0 +1,74 @@
+[
+  {
+    "scenario": "aurora",
+    "model_requested": "subq-savant-1.4",
+    "started_utc": "2026-12-10T12:45:49+00:00",
+    "prompt_sha256": "4f80d9e40366d6deeae2a6cf048e9ea328e3bf64e3b430fda58fa17f80836bef",
+    "prompt_chars": 26223,
+    "duration_s": 304.2,
+    "ok": true,
+    "model_returned": "subq-savant-1.4",
+    "finish_reason": "stop",
+    "usage": {
+      "prompt_tokens": 7308,
+      "completion_tokens": 16274,
+      "total_tokens": 23582,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 7884
+      }
+    },
+    "response_chars": 28492,
+    "response_words": 3205
+  },
+  {
+    "scenario": "ki-azubi-match",
+    "model_requested": "subq-savant-1.4",
+    "started_utc": "2026-12-10T12:45:49+00:00",
+    "prompt_sha256": "ce21d7b5712f740453ac14dfc4844afa9f0ac47601086d3b3f813639f8147f6c",
+    "prompt_chars": 16448,
+    "duration_s": 320.4,
+    "ok": true,
+    "model_returned": "subq-savant-1.4",
+    "finish_reason": "stop",
+    "usage": {
+      "prompt_tokens": 5126,
+      "completion_tokens": 14905,
+      "total_tokens": 20031,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 8281
+      }
+    },
+    "response_chars": 22375,
+    "response_words": 2600
+  },
+  {
+    "scenario": "domainmigration",
+    "model_requested": "subq-savant-1.4",
+    "started_utc": "2026-12-10T12:45:49+00:00",
+    "prompt_sha256": "647f148eb6cb02c7c332a919075eb6cc0bd1b29d8d96f1546740f829b08302de",
+    "prompt_chars": 32538,
+    "duration_s": 314.7,
+    "ok": true,
+    "model_returned": "subq-savant-1.4",
+    "finish_reason": "stop",
+    "usage": {
+      "prompt_tokens": 9156,
+      "completion_tokens": 17473,
+      "total_tokens": 26629,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 9254
+      }
+    },
+    "response_chars": 28662,
+    "response_words": 3252
+  }
+]

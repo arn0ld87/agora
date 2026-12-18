@@ -1,0 +1,641 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Agora — Architecture Deepening &amp; Bug Audit (main@b01f26a7)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script type="module">
+    import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+    mermaid.initialize({
+      startOnLoad: true,
+      theme: 'neutral',
+      flowchart: { curve: 'basis', padding: 14 }
+    });
+  </script>
+  <style>
+    pre.mermaid { background: transparent; }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 antialiased selection:bg-indigo-100 selection:text-indigo-900">
+
+  <!-- Header -->
+  <header class="bg-slate-900 text-slate-100 border-b border-slate-800">
+    <div class="max-w-7xl mx-auto px-6 py-10">
+      <div class="flex flex-wrap items-center gap-3 text-xs font-semibold uppercase tracking-wider text-indigo-300 mb-3">
+        <span class="px-2.5 py-1 rounded-full bg-indigo-950 border border-indigo-700">Agora 0.9.8 &rarr; 0.10.0-rc.1</span>
+        <span class="px-2.5 py-1 rounded-full bg-slate-800 border border-slate-700">Commit: main@b01f26a7</span>
+        <span class="px-2.5 py-1 rounded-full bg-rose-950 text-rose-200 border border-rose-700">6 Deepening Candidates &middot; 17 Verifizierte Fehler &amp; Lücken</span>
+      </div>
+      <h1 class="text-3xl md:text-4xl font-bold tracking-tight text-white">
+        Codebase Architecture Review: Deepening-Kandidaten &amp; Fehleranalyse
+      </h1>
+      <p class="mt-3 text-slate-300 max-w-4xl leading-relaxed">
+        Neuprüfung des gesamten Repositories nach den Punkt-Fixes (<code>#1884</code>, <code>#1888</code>) und dem mechanischen Dateisplit (<code>#1885</code>, <code>f7b73ffc</code>).
+        Obwohl keine Datei mehr &gt;750 Zeilen umfasst, wurden 18 große Dateien entlang von Zeilenlimits statt entlang eines tiefen <strong>module interface</strong> zerlegt.
+        Um bestehende Monkeypatch-Tests nicht anzufassen, wurden zyklische Laufzeit-Shims (<code>_runs_mod()</code>, <code>_sim_mod()</code>, <code>_ps</code>, <code>_legacy</code>, <code>sys.modules.get(...)</code>, <code>from . import workflow as _wf</code>) eingezogen.
+        Das verletzt den <strong>deletion test</strong> und lässt zentrale Fachinvarianten an 3 bis 6 flachen Stellen auseinanderlaufen.
+      </p>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-6 py-10 space-y-12">
+
+    <!-- Executive Overview Table -->
+    <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 md:p-8">
+      <div class="flex items-center justify-between flex-wrap gap-4 mb-6">
+        <div>
+          <h2 class="text-xl font-bold text-slate-900">Priorisierte Deepening-Kandidaten im Überblick</h2>
+          <p class="text-sm text-slate-600 mt-1">
+            Sortiert nach <strong>leverage</strong> (Verhältnis aus verifizierten Fehlern, Invarianten-Duplizierung und Reduktion kognitiver Last).
+          </p>
+        </div>
+      </div>
+
+      <div class="overflow-x-auto">
+        <table class="w-full text-sm text-left border-collapse">
+          <thead>
+            <tr class="border-b border-slate-200 text-slate-500 uppercase text-xs">
+              <th class="py-3 pr-4">#</th>
+              <th class="py-3 px-4">Kandidat (Cluster)</th>
+              <th class="py-3 px-4">Flache Module heute</th>
+              <th class="py-3 px-4">Verifizierte Fehler &amp; Lücken</th>
+              <th class="py-3 pl-4">Leverage</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100">
+            <tr class="hover:bg-slate-50">
+              <td class="py-3.5 pr-4 font-bold text-indigo-600">1</td>
+              <td class="py-3.5 px-4 font-semibold text-slate-900">
+                <a href="#candidate-1" class="hover:underline">Beleg-Qualifikation, Quellenunabhängigkeit &amp; Stimmen-/Gruppen-Auflösung</a>
+              </td>
+              <td class="py-3.5 px-4 text-slate-600">
+                <code>claim_provenance.py</code>, <code>manager_claims.py</code>, <code>confidence_calculator.py</code>, <code>evidence_claims.py</code>, <code>evidence_density.py</code>, <code>report_map_contract.py</code>
+              </td>
+              <td class="py-3.5 px-4">
+                <span class="px-2 py-0.5 rounded bg-rose-100 text-rose-800 font-medium text-xs">5 Fehler</span>
+                <span class="text-xs text-slate-600 block mt-1">ADR-0022-Bypass in <code>Belegdichte</code>, zwei widersprüchliche <code>_count_independent_sources</code>, <code>group:</code>-Stimmeninflation, ignorierte <code>supports_claim=False</code></span>
+              </td>
+              <td class="py-3.5 pl-4"><span class="px-2.5 py-1 rounded-full bg-indigo-100 text-indigo-800 font-semibold text-xs">Sehr hoch</span></td>
+            </tr>
+            <tr class="hover:bg-slate-50">
+              <td class="py-3.5 pr-4 font-bold text-indigo-600">2</td>
+              <td class="py-3.5 px-4 font-semibold text-slate-900">
+                <a href="#candidate-2" class="hover:underline">Schwellenwert-Herkunft &amp; Abweichungs-Konflikterkennung</a>
+              </td>
+              <td class="py-3.5 px-4 text-slate-600">
+                <code>threshold_provenance.py</code>, <code>threshold_deviation.py</code>, <code>workflow_finalization.py</code>, <code>manager_claims.py</code>
+              </td>
+              <td class="py-3.5 px-4">
+                <span class="px-2 py-0.5 rounded bg-rose-100 text-rose-800 font-medium text-xs">2 Fehler</span>
+                <span class="text-xs text-slate-600 block mt-1">Early-Return überspringt Zahlen-Deckungsprüfung bei beliebiger Seed-<code>evidence_id</code>; ungerichtetes Union-Find maskiert Geschwister-Konflikte</span>
+              </td>
+              <td class="py-3.5 pl-4"><span class="px-2.5 py-1 rounded-full bg-indigo-100 text-indigo-800 font-semibold text-xs">Hoch</span></td>
+            </tr>
+            <tr class="hover:bg-slate-50">
+              <td class="py-3.5 pr-4 font-bold text-indigo-600">3</td>
+              <td class="py-3.5 px-4 font-semibold text-slate-900">
+                <a href="#candidate-3" class="hover:underline">Berichts-Abschnittspipeline, Metadaten-Reihenfolge &amp; Resume-Zustand</a>
+              </td>
+              <td class="py-3.5 px-4 text-slate-600">
+                <code>section_pipeline*.py</code> (3 Dateien), <code>agent_section_saving.py</code>, <code>workflow*.py</code> (5 Dateien)
+              </td>
+              <td class="py-3.5 px-4">
+                <span class="px-2 py-0.5 rounded bg-rose-100 text-rose-800 font-medium text-xs">2 Fehler</span>
+                <span class="text-xs text-slate-600 block mt-1"><code>SectionMetadata</code> (<code>risks</code>/<code>timeline</code>/<code>next_steps</code>) vor Claim-Gating extrahiert; Resume verliert <code>quote_validation_failed</code> &amp; <code>section.metadata</code></span>
+              </td>
+              <td class="py-3.5 pl-4"><span class="px-2.5 py-1 rounded-full bg-indigo-100 text-indigo-800 font-semibold text-xs">Hoch</span></td>
+            </tr>
+            <tr class="hover:bg-slate-50">
+              <td class="py-3.5 pr-4 font-bold text-indigo-600">4</td>
+              <td class="py-3.5 px-4 font-semibold text-slate-900">
+                <a href="#candidate-4" class="hover:underline">Lauf-Lebenszyklus: Start, Replay, Resume &amp; Restart</a>
+              </td>
+              <td class="py-3.5 px-4 text-slate-600">
+                <code>runs*.py</code> (5 Dateien), <code>simulation_run*.py</code> (3 Dateien), <code>simulation_prepare*.py</code> (2 Dateien)
+              </td>
+              <td class="py-3.5 px-4">
+                <span class="px-2 py-0.5 rounded bg-rose-100 text-rose-800 font-medium text-xs">3 Fehler</span>
+                <span class="text-xs text-slate-600 block mt-1">Resume erzwingt <code>platform="parallel"</code> &amp; vergisst <code>manifest.json</code>; Prepare-Restart lehnt <code>codex_cli</code> ab &amp; umgeht <code>jobs.enqueue</code>; Stop/Cancel-Statusdrift</span>
+              </td>
+              <td class="py-3.5 pl-4"><span class="px-2.5 py-1 rounded-full bg-indigo-100 text-indigo-800 font-semibold text-xs">Sehr hoch</span></td>
+            </tr>
+            <tr class="hover:bg-slate-50">
+              <td class="py-3.5 pr-4 font-bold text-indigo-600">5</td>
+              <td class="py-3.5 px-4 font-semibold text-slate-900">
+                <a href="#candidate-5" class="hover:underline">Vorbereitung, Personasatz, Quellenidentität &amp; Checkpoint</a>
+              </td>
+              <td class="py-3.5 px-4 text-slate-600">
+                <code>prepare_service*.py</code> (4 Dateien), <code>oasis_profile_*.py</code> (10 Dateien), <code>prepare_skeptic_profiles.py</code>, <code>persona_prepare_service.py</code>
+              </td>
+              <td class="py-3.5 px-4">
+                <span class="px-2 py-0.5 rounded bg-rose-100 text-rose-800 font-medium text-xs">3 Fehler</span>
+                <span class="text-xs text-slate-600 block mt-1">Abbruch in Phase 2 löscht Checkpoint vor <code>CANCELLED_PARTIAL</code>; 3 duplizierte Fallback-Konstruktoren sprengen <code>PersonaQuotaPlan</code>; <code>persona_identity_bindings.json</code> unvollständig</span>
+              </td>
+              <td class="py-3.5 pl-4"><span class="px-2.5 py-1 rounded-full bg-indigo-100 text-indigo-800 font-semibold text-xs">Hoch</span></td>
+            </tr>
+            <tr class="hover:bg-slate-50">
+              <td class="py-3.5 pr-4 font-bold text-indigo-600">6</td>
+              <td class="py-3.5 px-4 font-semibold text-slate-900">
+                <a href="#candidate-6" class="hover:underline">Simulations-Subprozess-Laufzeit &amp; LLM-Transport</a>
+              </td>
+              <td class="py-3.5 px-4 text-slate-600">
+                <code>run_parallel_simulation.py</code>, <code>sim_runtime/platform_runner.py</code>, <code>llm/client.py</code> + <code>_client_*.py</code> (7 Mixins)
+              </td>
+              <td class="py-3.5 px-4">
+                <span class="px-2 py-0.5 rounded bg-rose-100 text-rose-800 font-medium text-xs">2 Fehler</span>
+                <span class="text-xs text-slate-600 block mt-1"><code>SinglePlatformRunner</code> scheitert bei Ollama (HTTP 404 ohne <code>/v1</code>), Ollama Cloud &amp; Gemini-3; sendet keine Redis-Live-Feed-Events und loggt Round-0 ohne <code>post_id</code></span>
+              </td>
+              <td class="py-3.5 pl-4"><span class="px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 font-semibold text-xs">Mittel–Hoch</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- CANDIDATE 1 -->
+    <section id="candidate-1" class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+      <div class="bg-slate-900 text-white px-6 py-5 flex items-center justify-between flex-wrap gap-3">
+        <div>
+          <span class="text-xs uppercase tracking-wider text-indigo-300 font-semibold">Kandidat 1 &middot; Höchster Leverage</span>
+          <h2 class="text-2xl font-bold mt-0.5">Beleg-Qualifikation, Quellenunabhängigkeit &amp; Stimmen-/Gruppen-Auflösung</h2>
+        </div>
+        <span class="px-3 py-1 rounded-full bg-rose-900/80 border border-rose-600 text-rose-100 text-xs font-semibold">
+          6 flache Module &middot; 5 verifizierte Fehler
+        </span>
+      </div>
+
+      <div class="p-6 md:p-8 space-y-8">
+        <!-- Coupling & Shallow Diagnosis -->
+        <div class="grid md:grid-cols-2 gap-6">
+          <div class="bg-slate-50 rounded-xl p-5 border border-slate-200">
+            <h3 class="text-sm font-bold uppercase tracking-wider text-slate-500 mb-2">Warum der Cluster flach (shallow) ist</h3>
+            <p class="text-sm text-slate-700 leading-relaxed">
+              Die zentrale Fachfrage jedes <strong>Berichts</strong> lautet: <em>„Welche gebundenen <strong>Belege</strong> dürfen für Vertrauen, <strong>Belegdichte</strong> und Konsens zählen — und wie viele unabhängige Quellen, <strong>Stimmen</strong> und Stakeholder-Gruppen stehen dahinter?"</em>
+              Heute beantworten sechs Module diese Frage unabhängig voneinander auf rohen Dictionaries:
+              <code>claim_provenance.py</code>, <code>manager_claims.py</code>, <code>confidence_calculator.py</code>, <code>evidence_claims.py</code>, <code>evidence_density.py</code> und <code>report_map_contract.py</code>.
+              Jedes Modul führt eigene Feld-Merges, eigene Disqualifikationsfilter und eigene Schlüssel-Kollaps-Regeln aus.
+            </p>
+          </div>
+          <div class="bg-indigo-50/60 rounded-xl p-5 border border-indigo-200">
+            <h3 class="text-sm font-bold uppercase tracking-wider text-indigo-800 mb-2">Berührte ADRs &amp; Verträge</h3>
+            <ul class="text-sm text-slate-700 space-y-1.5 list-disc list-inside">
+              <li><strong>ADR-0002</strong> (Verification-Driven Synthesis): <code>verified</code> verlangt &ge;2 unabhängige Quellen und direkten Textbeleg (<code>match_score &ge; 0.85</code>).</li>
+              <li><strong>ADR-0022 §4</strong> (Graph-Memory Manual Edit Guard): <code>graph_origin in ("manual", "user_edited")</code> darf weder Vertrauen noch Belegdichte erhöhen.</li>
+              <li><strong>ReportV3 / EvidenceMapModel</strong> (<code>report_map_contract.py</code>, <code>report_v3.py</code>): Vertragliche Validierung dupliziert heute Teile der Fachlogik, lässt aber Lücken offen.</li>
+            </ul>
+          </div>
+        </div>
+
+        <!-- Before / After Mermaid Diagrams -->
+        <div class="grid lg:grid-cols-2 gap-6">
+          <div class="border border-slate-200 rounded-xl p-4 bg-slate-50/50">
+            <div class="text-xs font-bold uppercase tracking-wider text-rose-700 mb-2">Heute: 6 flache Module mit divergierenden Regeln</div>
+            <pre class="mermaid">
+flowchart TD
+  EI["evidence_index (Dict)"] --> CP["claim_provenance.py"]
+  EI --> ED["evidence_density.py (kein ADR-0022-Filter!)"]
+  CP --> MC["manager_claims._count_independent_sources (Seed-Chunk = eigene Ref!)"]
+  CP --> CC["confidence_calculator._count_independent_sources (kein voice_key-Collapse!)"]
+  CP --> EC["evidence_claims.py (Gruppen ohne counts_for_confidence!)"]
+  CP --> RMC["report_map_contract.py (kein 2-Quellen-Check!)"]
+            </pre>
+          </div>
+          <div class="border border-emerald-200 rounded-xl p-4 bg-emerald-50/30">
+            <div class="text-xs font-bold uppercase tracking-wider text-emerald-800 mb-2">Vertieftes Ziel: Ein tiefes Beleg-Qualifikations-Modul</div>
+            <pre class="mermaid">
+flowchart TD
+  EI["evidence_index + rohe Claim-Bindings"] --> EQ["Deep Module: QualifiedClaimEvidence"]
+  EQ -->|"qualifizierte Belege, kanonische Stimmen, unabhängige Quellen, Gruppen"| MC["manager_claims (ReportV3)"]
+  EQ -->|"identische Zählung"| CC["confidence_calculator"]
+  EQ -->|"identische Zählung"| EC["evidence_claims / report_map_contract"]
+  EQ -->|"identische Zählung"| ED["evidence_density"]
+            </pre>
+          </div>
+        </div>
+
+        <!-- Code-Verified Bugs -->
+        <div>
+          <h3 class="text-lg font-bold text-slate-900 mb-4">Verifizierte Fehler &amp; Lücken im aktuellen Code (<code>main@b01f26a7</code>)</h3>
+          <div class="space-y-4">
+
+            <div class="border-l-4 border-rose-500 bg-rose-50/60 p-4 rounded-r-xl">
+              <div class="flex items-center justify-between flex-wrap gap-2">
+                <span class="font-bold text-rose-900 text-sm">Fehler 1.1 — <code>ADR-0022 §4</code>-Bypass &amp; Inline-Spoofing in der Belegdichte</span>
+                <code class="text-xs bg-rose-100 text-rose-900 px-2 py-0.5 rounded">backend/app/services/report_agent/evidence_density.py:36-60, 106</code>
+              </div>
+              <p class="text-sm text-slate-700 mt-2">
+                <code>_supporting_entries</code> (Zeile 36–60) prüft lediglich <code>entry.get("supports_claim") is not True</code>. Es ruft <strong>weder</strong> <code>counts_for_confidence(record)</code> (wodurch manuelle Graph-Edits mit <code>graph_origin in ("manual", "user_edited")</code> voll in <code>supporting_evidence_total</code> auf Zeile 106 einfließen) <strong>noch</strong> <code>_DISQUALIFYING_PROVENANCE_CLASSES</code> oder <code>source_kind == "inferred"</code> ab. Zudem überschreibt <code>combined.update({k: v for k, v in entry.items() if v is not None})</code> auf Zeile 58 autoritative <code>evidence_index</code>-Felder mit vom LLM halluzinierten Inline-Feldern (anders als <code>claim_provenance.py:92-129</code>).
+              </p>
+            </div>
+
+            <div class="border-l-4 border-rose-500 bg-rose-50/60 p-4 rounded-r-xl">
+              <div class="flex items-center justify-between flex-wrap gap-2">
+                <span class="font-bold text-rose-900 text-sm">Fehler 1.2 — Zwei inkompatible Implementierungen von <code>_count_independent_sources</code></span>
+                <code class="text-xs bg-rose-100 text-rose-900 px-2 py-0.5 rounded">manager_claims.py:116-150 vs. confidence_calculator.py:176-190</code>
+              </div>
+              <p class="text-sm text-slate-700 mt-2">
+                In <code>manager_claims.py:145-150</code> liefern Nicht-Stimmen-Belege (<code>seed_corpus</code>, <code>graph_relation</code>, <code>web_source</code>) <code>vk = _voice_key(item) == None</code> und landen in <code>unique_keys.add(("ref", eid))</code> (Zeile 149). Zwei Textabschnitte aus <strong>demselben</strong> Seed-Dokument haben unterschiedliche <code>evidence_id</code>s (<code>eid</code>), werden in <code>manager_claims.py</code> also als <strong>2 unabhängige Quellen</strong> gezählt und umgehen <code>_should_downgrade_single_source</code> (Zeile 234) in <code>ReportV3</code>!
+                Umgekehrt liest <code>confidence_calculator.py:176-186</code> direkt <code>e.get("voice_key")</code> ohne <code>resolve_canonical_voice_keys</code> (<code>claim_provenance.py:217-255</code>): hat ein Zitat einer Persona <code>agent_id=1</code> und ein zweites Zitat derselben Persona nur <code>agent_name</code>/<code>source</code>, zählt <code>confidence_calculator.py</code> 2 Quellen, während <code>manager_claims.py</code> sie auf 1 kollabiert.
+              </p>
+            </div>
+
+            <div class="border-l-4 border-rose-500 bg-rose-50/60 p-4 rounded-r-xl">
+              <div class="flex items-center justify-between flex-wrap gap-2">
+                <span class="font-bold text-rose-900 text-sm">Fehler 1.3 — <code>resolve_canonical_voice_keys</code> bläht <code>group:</code>-Fallback zu einer zweiten Stimme auf</span>
+                <code class="text-xs bg-rose-100 text-rose-900 px-2 py-0.5 rounded">backend/app/services/report_agent/claim_provenance.py:182-201, 236-254</code>
+              </div>
+              <p class="text-sm text-slate-700 mt-2">
+                <code>_voice_key</code> fällt auf <code>group:&lt;persona_stakeholder_group&gt;</code> zurück (Zeile 198–200), wenn <code>agent_id</code> und <code>agent_name</code> fehlen. <code>resolve_canonical_voice_keys</code> (Zeile 236–254) verknüpft jedoch nur <code>name_key &rarr; id_key</code>, niemals <code>group_key &rarr; id_key</code>. Besitzt ein Beleg <code>agent_id=1, persona_stakeholder_group="Bürger"</code> (<code>agent:1</code>) und ein zweiter Beleg nur <code>persona_stakeholder_group="Bürger"</code> (<code>group:bürger</code>), zählt <code>count_supporting_voices</code> (Zeile 258–291) <strong>2 Stimmen</strong> und hebt eine einzelne Persona auf <code>confidence_scope="simulation_consensus"</code>.
+              </p>
+            </div>
+
+            <div class="border-l-4 border-rose-500 bg-rose-50/60 p-4 rounded-r-xl">
+              <div class="flex items-center justify-between flex-wrap gap-2">
+                <span class="font-bold text-rose-900 text-sm">Fehler 1.4 — <code>has_agent_grounded_evidence</code> &amp; <code>_require_quote_and_seed</code> akzeptieren widerlegte (<code>CONTRADICTED</code>) Belege</span>
+                <code class="text-xs bg-rose-100 text-rose-900 px-2 py-0.5 rounded">evidence_claims.py:90-111 &amp; report_map_contract.py:151-163</code>
+              </div>
+              <p class="text-sm text-slate-700 mt-2">
+                Beide Funktionen prüfen <code>supports_claim</code> ausschließlich bei <code>action_voices</code> (<code>evidence_claims.py:109</code>, <code>report_map_contract.py:161</code>), <strong>nicht</strong> aber bei <code>has_agent_quote</code> (Zeile 101) oder <code>has_seed_corpus</code> (Zeile 103). Eine Behauptung, deren einziger <code>agent_quote</code>- oder <code>seed_corpus</code>-Beleg <code>entailment="CONTRADICTED"</code> (<code>supports_claim=False</code>, <code>contradicts_claim=True</code>) trägt, gilt damit weiterhin als <code>has_agent_grounded_evidence() == True</code> und entgeht der Herabstufung in <code>downgrade_medium_without_agent_grounded</code> (Zeile 230–262).
+              </p>
+            </div>
+
+            <div class="border-l-4 border-rose-500 bg-rose-50/60 p-4 rounded-r-xl">
+              <div class="flex items-center justify-between flex-wrap gap-2">
+                <span class="font-bold text-rose-900 text-sm">Fehler 1.5 — <code>_count_supporting_stakeholder_groups</code> ignoriert <code>counts_for_confidence</code>; <code>_hand_work_reason</code> vergisst 2-Quellen-Pflicht</span>
+                <code class="text-xs bg-rose-100 text-rose-900 px-2 py-0.5 rounded">evidence_claims.py:23-59 &amp; report_map_contract.py:205-221</code>
+              </div>
+              <p class="text-sm text-slate-700 mt-2">
+                <code>_count_supporting_stakeholder_groups</code> (<code>evidence_claims.py:29-58</code>) filtert nicht auf <code>counts_for_confidence(entry)</code>. Und <code>_hand_work_reason</code> (<code>report_map_contract.py:205-221</code>) prüft für <code>verified</code> zwar <code>match_score &ge; 0.85</code>, vergisst aber im Gegensatz zu <code>evidence_claims._verified_reachable</code> (Zeile 144–156) die Prüfung auf &ge;2 unabhängige qualifizierte Quellen.
+              </p>
+            </div>
+
+          </div>
+        </div>
+
+        <!-- Seam Specification -->
+        <div class="grid md:grid-cols-3 gap-5 pt-2">
+          <div class="bg-slate-50 p-4 rounded-xl border border-slate-200">
+            <h4 class="font-bold text-xs uppercase tracking-wider text-slate-500 mb-2">Was hinter das Seam wandert</h4>
+            <p class="text-sm text-slate-700">
+              Autoritativer Lookup gegen <code>evidence_index</code>, Disqualifikationsfilter (<code>ADR-0022</code>, <code>inferred</code>, <code>supports_claim is True</code>), kanonische Stimmenauflösung (inkl. <code>group:</code>-Deduplizierung), Dokument-Anker-Deduplizierung für unabhängige Quellen sowie Stakeholder-Gruppen-Zählung.
+            </p>
+          </div>
+          <div class="bg-slate-50 p-4 rounded-xl border border-slate-200">
+            <h4 class="font-bold text-xs uppercase tracking-wider text-slate-500 mb-2">Was außerhalb bleibt</h4>
+            <p class="text-sm text-slate-700">
+              Berichtsmodus-Politik (<code>strict</code> vs. <code>balanced</code> vs. <code>exploratory</code> in <code>manager_claims.py</code>), numerische Score-Gewichtung in <code>confidence_calculator.py</code> und JSON-Serialisierung von <code>evidence_density.json</code>.
+            </p>
+          </div>
+          <div class="bg-slate-50 p-4 rounded-xl border border-slate-200">
+            <h4 class="font-bold text-xs uppercase tracking-wider text-slate-500 mb-2">Test-Surface Impact</h4>
+            <p class="text-sm text-slate-700">
+              Statt 6 getrennter Helper-Testdateien wird die Qualifikations- und Zählinvariante einmal am tiefen Modul getestet; <code>ReportV3</code>, <code>EvidenceMapModel</code> und <code>evidence_density</code> können keine widersprüchlichen Zahlen mehr liefern.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- CANDIDATE 2 -->
+    <section id="candidate-2" class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+      <div class="bg-slate-900 text-white px-6 py-5 flex items-center justify-between flex-wrap gap-3">
+        <div>
+          <span class="text-xs uppercase tracking-wider text-indigo-300 font-semibold">Kandidat 2 &middot; Hoher Leverage</span>
+          <h2 class="text-2xl font-bold mt-0.5">Schwellenwert-Herkunft &amp; Abweichungs-Konflikterkennung</h2>
+        </div>
+        <span class="px-3 py-1 rounded-full bg-rose-900/80 border border-rose-600 text-rose-100 text-xs font-semibold">
+          4 flache Module &middot; 2 verifizierte Fehler
+        </span>
+      </div>
+
+      <div class="p-6 md:p-8 space-y-8">
+        <div class="grid md:grid-cols-2 gap-6">
+          <div class="bg-slate-50 rounded-xl p-5 border border-slate-200">
+            <h3 class="text-sm font-bold uppercase tracking-wider text-slate-500 mb-2">Warum der Cluster flach (shallow) ist</h3>
+            <p class="text-sm text-slate-700 leading-relaxed">
+              Numerische Schwellenwerte (<code>Threshold</code>) werden in <code>section_pipeline_steps.py</code> aus dem LLM-Output gelesen, später in <code>workflow_finalization.py</code> durch <code>bind_threshold_provenance</code> (<code>threshold_provenance.py</code>) nachgebunden, anschließend in <code>threshold_deviation.py</code> auf Querschnittskonflikte geprüft und schließlich in <code>manager_claims.py</code> für den Manager-Cube konvertiert. Weil <code>threshold_provenance.py</code> vorab gesetzten LLM-Refs blind vertraut und <code>threshold_deviation.py</code> Abweichungen als ungerichtete Äquivalenzklassen modelliert, schlüpfen unbelegte und widersprüchliche Zahlenwerte durch.
+            </p>
+          </div>
+          <div class="bg-indigo-50/60 rounded-xl p-5 border border-indigo-200">
+            <h3 class="text-sm font-bold uppercase tracking-wider text-indigo-800 mb-2">Deletion Test</h3>
+            <p class="text-sm text-slate-700 leading-relaxed">
+              Ein tiefes Schwellenwert-Modul kapselt die Extraktion numerischer Tokens, den exakten Text-Abgleich gegen Seed-Dokumente (<code>coverage_ratio == 1.0</code>) und die gerichtete Prüfung von <code>deviates_from</code>-Beziehungen hinter einem einzigen <strong>interface</strong>, statt nachträglicher Reparatur-Schleifen in <code>workflow_finalization.py</code>.
+            </p>
+          </div>
+        </div>
+
+        <div class="grid lg:grid-cols-2 gap-6">
+          <div class="border border-slate-200 rounded-xl p-4 bg-slate-50/50">
+            <div class="text-xs font-bold uppercase tracking-wider text-rose-700 mb-2">Heute: Early-Return &amp; ungerichteter Union-Find</div>
+            <pre class="mermaid">
+flowchart TD
+  LLM["LLM SectionMetadata.thresholds"] --> BTP["bind_threshold_provenance"]
+  BTP -->|"hat irgendeine seed evidence_id? Early Return ohne Zahlen-Check!"| OK["bleibt verified"]
+  OK --> TD["threshold_deviation._is_linked (ungerichteter Union-Find)"]
+  TD -->|"T3_01 (8 Wo) -> T1_01 <- T7_01 (12 Wo): gleiche Wurzel!"| MASK["Geschwister-Konflikt (8 Wo vs 12 Wo) unterdrückt"]
+            </pre>
+          </div>
+          <div class="border border-emerald-200 rounded-xl p-4 bg-emerald-50/30">
+            <div class="text-xs font-bold uppercase tracking-wider text-emerald-800 mb-2">Vertieftes Ziel: Strikte Zahlen-Deckung &amp; gerichtete Abweichung</div>
+            <pre class="mermaid">
+flowchart TD
+  LLM["Rohe Schwellenwerte + Seed-Index"] --> TM["Deep Module: ThresholdVerifier"]
+  TM -->|"prüft IMMER _text_carries_threshold & coverage_ratio == 1.0"| BOUND["Gebundene Thresholds"]
+  TM -->|"erlaubt nur direkte Eltern-Kind-Abweichung oder wertgleiche Geschwister"| CONF["Präzise Konflikt-Findings"]
+            </pre>
+          </div>
+        </div>
+
+        <div class="space-y-4">
+          <div class="border-l-4 border-rose-500 bg-rose-50/60 p-4 rounded-r-xl">
+            <div class="flex items-center justify-between flex-wrap gap-2">
+              <span class="font-bold text-rose-900 text-sm">Fehler 2.1 — <code>bind_threshold_provenance</code> überspringt Zahlen-Deckungsprüfung, sobald das LLM irgendeine gültige Seed-<code>evidence_id</code> angibt</span>
+              <code class="text-xs bg-rose-100 text-rose-900 px-2 py-0.5 rounded">backend/app/services/report_agent/threshold_provenance.py:293-308</code>
+            </div>
+            <p class="text-sm text-slate-700 mt-2">
+              Wenn das LLM einen <code>Threshold</code> mit <code>evidence_status="verified"</code> und <code>evidence_refs=["ev_seed_1"]</code> ausgibt, behält <code>cleaned_refs</code> (Zeile 294–298) jede ID, die im <code>evidence_index</code> existiert und kein disqualifizierendes <code>source_kind</code> hat. Danach führt Zeile 306–308 (<code>if threshold.evidence_refs: bound.append(threshold); continue</code>) ein sofortiges <code>continue</code> aus — <strong>ohne jemals <code>_text_carries_threshold</code> (Zeile 165–184) oder <code>coverage_ratio == 1.0</code> (Zeile 255) gegen den Text von <code>ev_seed_1</code> zu prüfen</strong>. Ein frei erfundener Zahlenwert mit einer existierenden, aber thematisch fremden Seed-Chunk-ID bleibt so <code>verified</code>.
+            </p>
+          </div>
+
+          <div class="border-l-4 border-rose-500 bg-rose-50/60 p-4 rounded-r-xl">
+            <div class="flex items-center justify-between flex-wrap gap-2">
+              <span class="font-bold text-rose-900 text-sm">Fehler 2.2 — Ungerichtetes Union-Find über <code>deviates_from</code> unterdrückt echte Konflikte zwischen Geschwister-Abweichungen</span>
+              <code class="text-xs bg-rose-100 text-rose-900 px-2 py-0.5 rounded">backend/app/services/report_agent/threshold_deviation.py:207-223</code>
+            </div>
+            <p class="text-sm text-slate-700 mt-2">
+              <code>_is_linked</code> (Zeile 207–223) bildet über <code>union(t.threshold_id, t.deviates_from)</code> ungerichtete Zusammenhangskomponenten und gibt <code>len(roots) == 1</code> zurück. Definiert Abschnitt 1 den Basiswert <code>T1_01 = "4 Wochen"</code>, Abschnitt 3 die Abweichung <code>T3_01 = "8 Wochen" (deviates_from="T1_01")</code> und Abschnitt 7 eine widersprüchliche Abweichung <code>T7_01 = "12 Wochen" (deviates_from="T1_01")</code>, landen alle drei Knoten in derselben Zusammenhangskomponente (Wurzel <code>T1_01</code>). Der unaufgelöste Widerspruch zwischen <code>8 Wochen</code> und <code>12 Wochen</code> wird dadurch komplett verschluckt.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- CANDIDATE 3 -->
+    <section id="candidate-3" class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+      <div class="bg-slate-900 text-white px-6 py-5 flex items-center justify-between flex-wrap gap-3">
+        <div>
+          <span class="text-xs uppercase tracking-wider text-indigo-300 font-semibold">Kandidat 3 &middot; Hoher Leverage</span>
+          <h2 class="text-2xl font-bold mt-0.5">Berichts-Abschnittspipeline, Metadaten-Reihenfolge &amp; Resume-Zustand</h2>
+        </div>
+        <span class="px-3 py-1 rounded-full bg-rose-900/80 border border-rose-600 text-rose-100 text-xs font-semibold">
+          9 flache Dateien &middot; 2 verifizierte Fehler
+        </span>
+      </div>
+
+      <div class="p-6 md:p-8 space-y-8">
+        <div class="grid md:grid-cols-2 gap-6">
+          <div class="bg-slate-50 rounded-xl p-5 border border-slate-200">
+            <h3 class="text-sm font-bold uppercase tracking-wider text-slate-500 mb-2">Warum der Cluster flach (shallow) ist</h3>
+            <p class="text-sm text-slate-700 leading-relaxed">
+              Durch <code>#1885</code> wurde die Abschnittserzeugung in <code>section_pipeline.py</code>, <code>section_pipeline_runner.py</code>, <code>section_pipeline_steps.py</code>, <code>agent_section_saving.py</code> und fünf <code>workflow_*.py</code>-Dateien zerlegt.
+              <code>section_pipeline_runner.py:50-57</code> und <code>section_pipeline_steps.py:94-97, 311-314</code> greifen per <code>sys.modules.get("app.services.report_agent.section_pipeline")</code> auf Funktionen zu, und zwischen <code>ReportAgent</code> und der Pipeline werden 7 transiente <code>_pending_*</code>-Attribute (<code>_pending_evidence_bindings</code>, <code>_pending_claim_Audit_summary</code>, <code>_pending_section_hypotheses</code> usw.) hin- und hergereicht.
+            </p>
+          </div>
+          <div class="bg-indigo-50/60 rounded-xl p-5 border border-indigo-200">
+            <h3 class="text-sm font-bold uppercase tracking-wider text-indigo-800 mb-2">Architektur-Folge</h3>
+            <p class="text-sm text-slate-700 leading-relaxed">
+              Weil pro Abschnitt kein einzelner unveränderlicher Rückgabewert durch eine deterministische Phasenfolge läuft, wird <code>SectionMetadata</code> vor dem Claim-Gating aus ungeprüfter Prosa extrahiert und beim Resume aus <code>evidence_map.json</code> nur unvollständig rekonstruiert.
+            </p>
+          </div>
+        </div>
+
+        <div class="space-y-4">
+          <div class="border-l-4 border-rose-500 bg-rose-50/60 p-4 rounded-r-xl">
+            <div class="flex items-center justify-between flex-wrap gap-2">
+              <span class="font-bold text-rose-900 text-sm">Fehler 3.1 — <code>SectionMetadata</code> (<code>risks</code>, <code>timeline</code>, <code>next_steps</code>) wird vor dem Claim-Gating aus ungeprüfter Roh-Prosa extrahiert</span>
+              <code class="text-xs bg-rose-100 text-rose-900 px-2 py-0.5 rounded">section_pipeline_runner.py:126-145 &amp; section_pipeline_steps.py:331-360</code>
+            </div>
+            <p class="text-sm text-slate-700 mt-2">
+              In <code>run_section_pipeline</code> läuft <code>_extract_metadata</code> auf Zeile 126 — <strong>bevor</strong> <code>agent._save_evidence_section</code> auf Zeile 140 unbelegte Claims herabstuft, verwirft oder nach <code>hypotheses</code> verschiebt. Zwar wurden nachträglich Punkt-Reparaturen für <code>key_takeaways</code> (<code>cap_section_key_takeaways</code> in <code>agent_section_saving.py:230</code>) und <code>thresholds</code> (<code>bind_threshold_provenance</code> in <code>workflow_finalization.py:238</code>) eingebaut, doch <code>section.metadata.risks</code>, <code>timeline</code> und <code>next_steps</code> enthalten weiterhin Faktenbehauptungen aus Roh-Prosa, deren zugrundeliegende Claims Sekunden später als unbelegt verworfen wurden.
+            </p>
+          </div>
+
+          <div class="border-l-4 border-rose-500 bg-rose-50/60 p-4 rounded-r-xl">
+            <div class="flex items-center justify-between flex-wrap gap-2">
+              <span class="font-bold text-rose-900 text-sm">Fehler 3.2 — Abschnitt-Resume setzt <code>quote_validation_failed=False</code> hart und stellt <code>section.metadata</code> nicht wieder her</span>
+              <code class="text-xs bg-rose-100 text-rose-900 px-2 py-0.5 rounded">section_pipeline_steps.py:25-56 &amp; workflow.py:323-332</code>
+            </div>
+            <p class="text-sm text-slate-700 mt-2">
+              Beim Fortsetzen eines unterbrochenen Berichts gibt <code>_restore_persisted_section</code> (<code>section_pipeline_steps.py:48-55</code>) stets <code>SectionResult(..., quote_validation_failed=False)</code> zurück, selbst wenn der persistierte Abschnitt <code>unbound_evidence_refs</code> hatte, und lässt <code>section.metadata</code> leer (obwohl <code>structured_metadata</code> in <code>persisted_entry</code> gespeichert wurde). In <code>workflow.py:323-332</code> gehen dadurch sowohl nachgelagerte Metadaten-Konsumenten als auch die Zitat-Validierungs-Diagnose auf <code>SectionResult</code> verloren.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- CANDIDATE 4 -->
+    <section id="candidate-4" class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+      <div class="bg-slate-900 text-white px-6 py-5 flex items-center justify-between flex-wrap gap-3">
+        <div>
+          <span class="text-xs uppercase tracking-wider text-indigo-300 font-semibold">Kandidat 4 &middot; Sehr hoher Leverage</span>
+          <h2 class="text-2xl font-bold mt-0.5">Lauf-Lebenszyklus: Start, Replay, Resume &amp; Restart</h2>
+        </div>
+        <span class="px-3 py-1 rounded-full bg-rose-900/80 border border-rose-600 text-rose-100 text-xs font-semibold">
+          10 flache Dateien &middot; 3 verifizierte Fehler
+        </span>
+      </div>
+
+      <div class="p-6 md:p-8 space-y-8">
+        <div class="grid md:grid-cols-2 gap-6">
+          <div class="bg-slate-50 rounded-xl p-5 border border-slate-200">
+            <h3 class="text-sm font-bold uppercase tracking-wider text-slate-500 mb-2">Warum der Cluster flach (shallow) ist</h3>
+            <p class="text-sm text-slate-700 leading-relaxed">
+              <code>backend/app/api/runs.py</code> importiert über 70 ungenutzte Symbole (<code># noqa: F401</code>), damit <code>runs_actions.py</code>, <code>runs_replay.py</code>, <code>runs_restart.py</code> und <code>runs_resume.py</code> sie zur Laufzeit über <code>_runs_mod()</code> nachschlagen können; <code>simulation_run_actions.py</code> nutzt dasselbe Muster mit <code>_get_sym(..., None)</code>.
+              Noch schwerer wiegt: Die Fachlogik zum Starten, Fortsetzen (Resume), Wiederholen (Replay) und Neustarten (Restart) eines <strong>Laufs</strong> (<code>simulation_run</code>, <code>simulation_prepare</code>, <code>graph_build</code>) ist an drei Stellen per Copy-Paste implementiert — jeweils mit leicht abweichenden Parametern, Sicherheitsprüfungen und Nebeneffekten.
+            </p>
+          </div>
+          <div class="bg-indigo-50/60 rounded-xl p-5 border border-indigo-200">
+            <h3 class="text-sm font-bold uppercase tracking-wider text-indigo-800 mb-2">Deletion Test</h3>
+            <p class="text-sm text-slate-700 leading-relaxed">
+              Wenn ein einziges tiefes Lauf-Lebenszyklus-Modul die Übergänge <code>start</code>, <code>resume</code>, <code>restart</code>, <code>replay</code>, <code>stop</code> und <code>cancel</code> kapselt, verschwinden <code>_runs_mod()</code>, <code>_sim_mod()</code> und hunderte Zeilen duplizierter Thread-/Job-/Manifest-Orchestrierung in den HTTP-Routen.
+            </p>
+          </div>
+        </div>
+
+        <div class="grid lg:grid-cols-2 gap-6">
+          <div class="border border-slate-200 rounded-xl p-4 bg-slate-50/50">
+            <div class="text-xs font-bold uppercase tracking-wider text-rose-700 mb-2">Heute: 3 kopierte Startpfade + _runs_mod()-Shim</div>
+            <pre class="mermaid">
+flowchart TD
+  R["api/runs.py (70+ F401 Re-Exports)"] <--> RA["runs_actions.py"]
+  R <--> RR["runs_restart.py (eigener Thread, kein _active_prepare_jobs!)"]
+  R <--> RS["runs_resume.py (platform='parallel' hartcodiert, kein Manifest!)"]
+  SR["simulation_run_start.py (schreibt Manifest + respektiert platform)"]
+  SP["simulation_prepare.py (nutzt jobs.enqueue + uses_session_auth)"]
+            </pre>
+          </div>
+          <div class="border border-emerald-200 rounded-xl p-4 bg-emerald-50/30">
+            <div class="text-xs font-bold uppercase tracking-wider text-emerald-800 mb-2">Vertieftes Ziel: Ein tiefes RunLifecycle-Modul</div>
+            <pre class="mermaid">
+flowchart TD
+  HTTP1["POST /api/simulation/start | prepare"] --> RL["Deep Module: RunLifecycle"]
+  HTTP2["POST /api/runs/&lt;id&gt;/resume | restart | replay | stop | cancel"] --> RL
+  RL -->|"einziger Pfad für Provider-Auflösung, Job-Queue, Manifest &amp; Status"| EXEC["SimulationRunner / PrepareOrchestrator / GraphBuild"]
+            </pre>
+          </div>
+        </div>
+
+        <div class="space-y-4">
+          <div class="border-l-4 border-rose-500 bg-rose-50/60 p-4 rounded-r-xl">
+            <div class="flex items-center justify-between flex-wrap gap-2">
+              <span class="font-bold text-rose-900 text-sm">Fehler 4.1 — Simulation-Resume/-Restart codiert <code>platform="parallel"</code> hart, verwirft <code>max_rounds</code> &amp; <code>enable_graph_memory_update</code> und schreibt niemals <code>manifest.json</code></span>
+              <code class="text-xs bg-rose-100 text-rose-900 px-2 py-0.5 rounded">backend/app/api/runs_resume.py:144-146, 185-193</code>
+            </div>
+            <p class="text-sm text-slate-700 mt-2">
+              Wenn <code>POST /api/runs/&lt;run_id&gt;/resume</code> einen nicht-pausierten <code>simulation_run</code> neu startet, übergibt <code>runs_resume.py:185-193</code> hartcodiert <code>platform="parallel"</code> (selbst wenn der ursprüngliche Lauf nur auf <code>"twitter"</code> oder <code>"reddit"</code> lief), ruft <code>apply_demo_run_limits(None, ...)</code> mit <code>max_rounds=None</code> auf (wodurch jedes gesetzte <code>max_rounds</code>-Limit außerhalb des Demo-Modus gelöscht wird), verwirft <code>enable_graph_memory_update</code>/<code>graph_id</code> und lässt <code>ManifestCapture.capture_draft_best_effort</code> (anders als <code>simulation_run_start.py:322-360</code>) komplett weg. Ein so fortgesetzter Lauf besitzt kein <code>manifest.json</code> und kann später weder exportiert (<code>runs_actions.py:396</code>) noch per Replay wiederholt werden (<code>runs_actions.py:315</code>).
+            </p>
+          </div>
+
+          <div class="border-l-4 border-rose-500 bg-rose-50/60 p-4 rounded-r-xl">
+            <div class="flex items-center justify-between flex-wrap gap-2">
+              <span class="font-bold text-rose-900 text-sm">Fehler 4.2 — <code>_restart_simulation_prepare</code> weist <code>codex_cli</code> zurück, verliert den Workspace-Credential-Scope, umgeht <code>_active_prepare_jobs</code> / <code>jobs.enqueue()</code> und lässt Läufe bei Fehlern in <code>PREPARING</code> hängen</span>
+              <code class="text-xs bg-rose-100 text-rose-900 px-2 py-0.5 rounded">backend/app/api/runs_restart.py:413-602 vs. simulation_prepare.py:399-422</code>
+            </div>
+            <p class="text-sm text-slate-700 mt-2">
+              Beim Neustart eines <code>simulation_prepare</code>-Laufs über <code>runs_restart.py</code> fehlen vier Sicherheitsnetze aus <code>simulation_prepare.py</code>:
+              (1) Zeile 479–495 prüft nicht <code>LlmProviderRegistry.uses_session_auth(provider_id)</code> und wirft bei <code>codex_cli</code> fälschlich <code>ValueError("provider_override: kein api_key...")</code>;
+              (2) Zeile 452 nutzt <code>workspace_credential_metadata()</code> statt <code>_inherited_credential_scope_metadata(run)</code>;
+              (3) Zeile 600 startet einen rohen <code>threading.Thread</code> statt <code>jobs.enqueue(...)</code> und trägt den Job nicht in <code>_active_prepare_jobs</code> ein (wodurch Doppelstart-Schutz und Orphan-Erkennung <code>#1472</code> ausgehebelt werden);
+              (4) der <code>except</code>-Block (Zeile 590–595) setzt niemals <code>state.status = SimulationStatus.FAILED</code>, sodass der Lauf in <code>state.json</code> dauerhaft auf <code>preparing</code> hängen bleibt.
+            </p>
+          </div>
+
+          <div class="border-l-4 border-rose-500 bg-rose-50/60 p-4 rounded-r-xl">
+            <div class="flex items-center justify-between flex-wrap gap-2">
+              <span class="font-bold text-rose-900 text-sm">Fehler 4.3 — Status-Divergenz zwischen Stop-Routen (<code>STOPPED</code> vs. <code>PAUSED</code>) und unvollständiger Cancel bei <code>pending</code>-Läufen</span>
+              <code class="text-xs bg-rose-100 text-rose-900 px-2 py-0.5 rounded">runs_actions.py:225-226, 251-265 vs. simulation_run_actions.py:155</code>
+            </div>
+            <p class="text-sm text-slate-700 mt-2">
+              <code>POST /api/runs/&lt;id&gt;/stop</code> setzt <code>SimulationStatus.STOPPED</code> (<code>runs_actions.py:225-226</code>), während <code>POST /api/simulation/stop</code> für denselben Vorgang <code>SimulationStatus.PAUSED</code> schreibt (<code>simulation_run_actions.py:155</code>). Zudem setzt <code>execute_cancel_run</code> (<code>runs_actions.py:254-259</code>) bei einem <code>pending</code>-Lauf den Registry-Status auf <code>"failed"</code>, ohne <code>_request_cancel(resolved_run_id)</code> aufzurufen (ein gerade anlaufender Worker stoppt also nicht), gibt aber in der HTTP-Antwort <code>"status": "cancelled"</code> zurück.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- CANDIDATE 5 -->
+    <section id="candidate-5" class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+      <div class="bg-slate-900 text-white px-6 py-5 flex items-center justify-between flex-wrap gap-3">
+        <div>
+          <span class="text-xs uppercase tracking-wider text-indigo-300 font-semibold">Kandidat 5 &middot; Hoher Leverage</span>
+          <h2 class="text-2xl font-bold mt-0.5">Vorbereitung, Personasatz, Quellenidentität &amp; Checkpoint</h2>
+        </div>
+        <span class="px-3 py-1 rounded-full bg-rose-900/80 border border-rose-600 text-rose-100 text-xs font-semibold">
+          16 flache Dateien &middot; 3 verifizierte Fehler
+        </span>
+      </div>
+
+      <div class="p-6 md:p-8 space-y-8">
+        <div class="grid md:grid-cols-2 gap-6">
+          <div class="bg-slate-50 rounded-xl p-5 border border-slate-200">
+            <h3 class="text-sm font-bold uppercase tracking-wider text-slate-500 mb-2">Warum der Cluster flach (shallow) ist</h3>
+            <p class="text-sm text-slate-700 leading-relaxed">
+              <code>OasisProfileGenerator</code> (<code>oasis_profile_generator.py:180-425</code>) ist nach <code>#1885</code> eine reine 1:1-Weiterleitungshülle auf 9 <code>oasis_profile_*.py</code>-Dateien, die <code>self: Any</code> entgegennehmen und per <code>from . import oasis_profile_generator as _legacy</code> zurückimportieren; dasselbe gilt für <code>prepare_service.py</code> (<code>from . import prepare_service as _ps</code>).
+              Die Erzeugung eines gültigen <strong>Personasatzes</strong> (inkl. <code>segment</code> für <code>PersonaQuotaPlan</code>, <strong>Quellenidentität</strong> in <code>persona_identity_bindings.json</code> und Checkpoint-Sicherung) ist über 4 Phasen und mehrere Fallback-Pfade verstreut.
+            </p>
+          </div>
+          <div class="bg-indigo-50/60 rounded-xl p-5 border border-indigo-200">
+            <h3 class="text-sm font-bold uppercase tracking-wider text-indigo-800 mb-2">Deletion Test</h3>
+            <p class="text-sm text-slate-700 leading-relaxed">
+              Ein tiefes Persona-Vorbereitungsmodul besitzt <strong>einen</strong> Konstruktionspfad für <code>OasisAgentProfile</code> (regulär, Reserve-Backfill, Exception-Fallback und synthetische Skeptiker) und koppelt Checkpoint-Lebenszyklus sowie <code>persona_identity_bindings.json</code> atomar an den endgültigen <strong>Personasatz</strong>.
+            </p>
+          </div>
+        </div>
+
+        <div class="space-y-4">
+          <div class="border-l-4 border-rose-500 bg-rose-50/60 p-4 rounded-r-xl">
+            <div class="flex items-center justify-between flex-wrap gap-2">
+              <span class="font-bold text-rose-900 text-sm">Fehler 5.1 — Kooperativer Abbruch in Phase 2 löscht <code>prepare_persona_checkpoint.json</code>, bevor <code>CANCELLED_PARTIAL</code> gesetzt wird</span>
+              <code class="text-xs bg-rose-100 text-rose-900 px-2 py-0.5 rounded">prepare_service_helpers.py:399-402 vs. prepare_service_orchestrator.py:133</code>
+            </div>
+            <p class="text-sm text-slate-700 mt-2">
+              Bricht der Nutzer während der Persona-Generierung ab, beendet <code>generate_profiles_from_entities</code> (<code>oasis_profile_batch.py:615-622</code>) die Schleife kooperativ ohne Exception und gibt die bis dahin erzeugten Profile an <code>_phase_generate_profiles</code> zurück. Dort ruft Zeile 401 <strong>bedingungslos <code>clear_checkpoint(_cleanup_simulation_id)</code> auf</strong> — noch bevor <code>prepare_service_orchestrator.py:133</code> <code>_raise_if_cancelled()</code> prüft und den Lauf auf <code>SimulationStatus.CANCELLED_PARTIAL</code> setzt! Ein anschließendes Resume eines <code>cancelled_partial</code>-Laufs findet keinen Checkpoint mehr vor und beginnt wieder bei null.
+            </p>
+          </div>
+
+          <div class="border-l-4 border-rose-500 bg-rose-50/60 p-4 rounded-r-xl">
+            <div class="flex items-center justify-between flex-wrap gap-2">
+              <span class="font-bold text-rose-900 text-sm">Fehler 5.2 — Drei duplizierte Exception-Fallback-Konstruktoren setzen <code>segment=None</code> und bringen <code>_validate_persona_quota</code> zum Absturz</span>
+              <code class="text-xs bg-rose-100 text-rose-900 px-2 py-0.5 rounded">oasis_profile_batch.py:447-462, 597-613 &amp; oasis_profile_batch_results.py:240-250</code>
+            </div>
+            <p class="text-sm text-slate-700 mt-2">
+              Während <code>generate_profile_from_entity</code> (<code>oasis_profile_single.py:201</code>) <code>segment=entity.entity_type if entity.entity_type != "Entity" else None</code> und <code>identity_binding</code> korrekt setzt, bauen drei separate Exception-Fallback-Blöcke in <code>oasis_profile_batch.py</code> und <code>oasis_profile_batch_results.py</code> ein <code>OasisAgentProfile</code> manuell zusammen und lassen <code>segment</code> weg (Default <code>None</code>). Da <code>_validate_persona_quota</code> (<code>prepare_quota.py:218-229</code>) mit <code>tolerance=0</code> auf <code>profile.segment</code> prüft, lässt ein einziger abgefangener Profil-Fehler den gesamten Prepare-Lauf an einer <code>QuotaValidationError</code> scheitern. Zudem fehlt in <code>oasis_profile_batch_results.py:240-250</code> auch <code>generation_source="rule_based"</code> und <code>identity_binding</code>.
+            </p>
+          </div>
+
+          <div class="border-l-4 border-rose-500 bg-rose-50/60 p-4 rounded-r-xl">
+            <div class="flex items-center justify-between flex-wrap gap-2">
+              <span class="font-bold text-rose-900 text-sm">Fehler 5.3 — <code>persona_identity_bindings.json</code> fehlt bei <code>prepare_from_personas</code> komplett und enthält niemals synthetische Skeptiker aus Phase 3</span>
+              <code class="text-xs bg-rose-100 text-rose-900 px-2 py-0.5 rounded">prepare_service_helpers.py:429, prepare_skeptic_profiles.py:183-199, persona_prepare_service.py:126-147</code>
+            </div>
+            <p class="text-sm text-slate-700 mt-2">
+              <code>_persist_identity_bindings</code> wird am Ende von Phase 2 aufgerufen (<code>prepare_service_helpers.py:429</code>). Erst in Phase 3 hängt <code>_ensure_minimum_skeptic_profiles</code> (<code>prepare_skeptic_profiles.py:183-199</code>) synthetische Skeptiker-Profile direkt an <code>reddit_profiles.json</code> und <code>twitter_profiles.csv</code> an, ohne <code>persona_identity_bindings.json</code> zu aktualisieren. Und <code>persona_prepare_service.py::prepare_from_personas</code> (Zeile 126–147) schreibt überhaupt keine <code>persona_identity_bindings.json</code>. Darüber hinaus ruft <code>_backfill_rejected_slots</code> (<code>oasis_profile_batch_results.py:131-138</code>) niemals <code>on_profile_saved</code> auf, sodass nachgefüllte Reserve-Personas nicht im Checkpoint landen.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- CANDIDATE 6 -->
+    <section id="candidate-6" class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+      <div class="bg-slate-900 text-white px-6 py-5 flex items-center justify-between flex-wrap gap-3">
+        <div>
+          <span class="text-xs uppercase tracking-wider text-indigo-300 font-semibold">Kandidat 6 &middot; Mittel–Hoher Leverage</span>
+          <h2 class="text-2xl font-bold mt-0.5">Simulations-Subprozess-Laufzeit &amp; LLM-Transport</h2>
+        </div>
+        <span class="px-3 py-1 rounded-full bg-rose-900/80 border border-rose-600 text-rose-100 text-xs font-semibold">
+          10 Dateien &middot; 2 verifizierte Fehler
+        </span>
+      </div>
+
+      <div class="p-6 md:p-8 space-y-8">
+        <div class="grid md:grid-cols-2 gap-6">
+          <div class="bg-slate-50 rounded-xl p-5 border border-slate-200">
+            <h3 class="text-sm font-bold uppercase tracking-wider text-slate-500 mb-2">Warum der Cluster flach (shallow) ist</h3>
+            <p class="text-sm text-slate-700 leading-relaxed">
+              Die Simulations-Ausführung existiert dreifach: <code>run_twitter_simulation</code> und <code>run_reddit_simulation</code> in <code>backend/scripts/run_parallel_simulation.py</code> (2.573 Zeilen) sowie <code>SinglePlatformRunner</code> in <code>backend/scripts/sim_runtime/platform_runner.py</code> (888 Zeilen, aufgerufen bei <code>platform="twitter"</code> oder <code>"reddit"</code>). Alle Fixes für Ollama, Gemini-3, CAMEL FunctionTools, Haltungs-Injektion und Redis-Live-Events wurden nur in <code>run_parallel_simulation.py</code> eingepflegt, während <code>SinglePlatformRunner</code> auf einem veralteten Stand eingefroren blieb. Gleichzeitig ist <code>LLMClient</code> in 7 Mixins (<code>_client_*.py</code>) zerschnitten, die über <code>_get_client_attr</code> (<code>sys.modules.get("app.llm.client")</code>) und untypisierte <code>self</code>-Attribute gekoppelt sind.
+            </p>
+          </div>
+          <div class="bg-indigo-50/60 rounded-xl p-5 border border-indigo-200">
+            <h3 class="text-sm font-bold uppercase tracking-wider text-indigo-800 mb-2">Deletion Test</h3>
+            <p class="text-sm text-slate-700 leading-relaxed">
+              Ein tiefes Plattform-Laufzeitmodul kapselt CAMEL-Modellerzeugung, Tool-Bindung, Round-0-Initialisierung und Runden-Event-Emission für eine einzelne Plattform; ein paralleler Lauf instanziiert einfach zwei davon.
+            </p>
+          </div>
+        </div>
+
+        <div class="space-y-4">
+          <div class="border-l-4 border-rose-500 bg-rose-50/60 p-4 rounded-r-xl">
+            <div class="flex items-center justify-between flex-wrap gap-2">
+              <span class="font-bold text-rose-900 text-sm">Fehler 6.1 — <code>SinglePlatformRunner._create_model</code> scheitert bei Ollama (HTTP 404 ohne <code>/v1</code>), Ollama Cloud (<code>num_ctx</code>) und Gemini-3 (<code>thought_signature</code> / <code>GEMINI_API_KEY</code>)</span>
+              <code class="text-xs bg-rose-100 text-rose-900 px-2 py-0.5 rounded">backend/scripts/sim_runtime/platform_runner.py:289-293, 330-384</code>
+            </div>
+            <p class="text-sm text-slate-700 mt-2">
+              Im Gegensatz zu <code>run_parallel_simulation.py:1237-1413</code> übergibt <code>SinglePlatformRunner._create_model</code> (Zeile 356) <code>url=llm_base_url or None</code> direkt an CAMEL, ohne <code>resolve_camel_ollama_url(llm_base_url)</code> aufzurufen — bei einer Standard-Ollama-URL wie <code>http://localhost:11434</code> schlägt <code>POST /chat/completions</code> sofort mit HTTP 404 fehl. Außerdem schickt Zeile 350–351 <code>num_ctx=262144</code> auch an <code>:cloud</code>-Modelle, setzt bei Gemini (Zeile 330–338) nur <code>GOOGLE_API_KEY</code> statt <code>GEMINI_API_KEY</code> ohne <code>create_gemini_thought_signature_model</code> und dreht auf Zeile 289–293 die Modell-Vorrangregel um (<code>os.environ.get("LLM_MODEL_NAME")</code> überschreibt <code>config.get("llm_model")</code>).
+            </p>
+          </div>
+
+          <div class="border-l-4 border-rose-500 bg-rose-50/60 p-4 rounded-r-xl">
+            <div class="flex items-center justify-between flex-wrap gap-2">
+              <span class="font-bold text-rose-900 text-sm">Fehler 6.2 — <code>SinglePlatformRunner</code> emittiert keinerlei Redis-Live-Feed-Events, lässt <code>augment_profile_with_stance</code> weg und loggt Round-0-Posts ohne <code>post_id</code></span>
+              <code class="text-xs bg-rose-100 text-rose-900 px-2 py-0.5 rounded">backend/scripts/sim_runtime/platform_runner.py:460-493, 685-691, 723-738</code>
+            </div>
+            <p class="text-sm text-slate-700 mt-2">
+              Während <code>run_parallel_simulation.py</code> bei jedem Post <code>_emit_post_created_to_redis</code> aufruft, Round-0-Posts erst nach <code>env.step(initial_actions)</code> samt <code>post_id</code> aus der SQLite-DB nachliest (Zeile 1743–1783), Profile mit <code>augment_profile_with_stance</code> anreichert und native CAMEL <code>FunctionTool</code>s an die Agenten hängt (Zeile 1603–1650), fehlt all das in <code>SinglePlatformRunner</code>: der Live-Feed im UI bleibt leer, Round-0-Logeinträge haben keine <code>post_id</code>, und Tools laufen noch über die alte textbasierte ReAct-Schleife <code>create_tool_aware_loop</code> (Zeile 723–738).
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <footer class="max-w-7xl mx-auto px-6 pb-12 text-xs text-slate-500 flex justify-between flex-wrap gap-4">
+    <span>Agora Architecture Deepening Report &middot; Generiert für Commit <code>main@b01f26a7</code></span>
+    <span>Vokabular &amp; Methodik: <code>/improve-codebase-architecture</code> &amp; <code>/codebase-design</code></span>
+  </footer>
+
+</body>
+</html>
